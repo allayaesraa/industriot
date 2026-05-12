@@ -15,4 +15,8 @@ class Capteur extends Model
 {
     return $this->belongsTo(\App\Models\Machine::class, 'machine_id');
 }
+public function actionneurs()
+    {
+        return $this->belongsToMany(Actionneur::class, 'actionneur_capteur', 'capteur_id', 'actionneur_id');
+    }
 }

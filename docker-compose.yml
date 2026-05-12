@@ -1,0 +1,53 @@
+services:
+  laravel:
+    build:
+      context: ./industriot-api
+      dockerfile: Dockerfile
+    container_name: industriot_laravel
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./industriot-api:/var/www
+    env_file:
+      - ./industriot-api/.env
+    depends_on:
+      - mysql
+
+  react:
+    build:
+      context: ./industriot-front
+      dockerfile: Dockerfile
+    container_name: industriot_react
+    ports:
+      - "3000:80"
+    depends_on:
+      - laravel
+    restart: always
+
+  mysql:
+    image: mysql:8.0
+    container_name: industriot_mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: industriot
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: industriot_phpmyadmin
+    restart: always
+    ports:
+      - "8080:80"
+    environment:
+      PMA_HOST: mysql
+      PMA_USER: root
+      PMA_PASSWORD: root
+    depends_on:
+      - mysql
+
+volumes:
+  mysql_data:

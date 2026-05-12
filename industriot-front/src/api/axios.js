@@ -1,17 +1,19 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: 'http://localhost:8000/api',
+  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8000/api',
 });
 
-api.interceptors.request.use((config) => {
+// Injecter automatiquement le token à chaque requête
+api.interceptors.request.use(config => {
   const token = localStorage.getItem('token');
-  const user  = JSON.parse(localStorage.getItem('user') || '{}');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
 
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-
-  // Ajoute user_id automatiquement à tous les GET
-  if (config.method === 'get' && user?.id) {
+  // Ajouter user_id aux requêtes GET
+  const user = JSON.parse(localStorage.getItem('user') || 'null');
+  if (user?.id && config.method === 'get') {
     config.params = { ...config.params, user_id: user.id };
   }
 

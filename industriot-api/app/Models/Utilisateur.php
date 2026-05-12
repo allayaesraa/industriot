@@ -15,7 +15,7 @@ class Utilisateur extends Authenticatable
     const UPDATED_AT = 'modifie_le';
 
     protected $fillable = [
-        'nom', 'email', 'mot_de_passe', 'role', 'initiales', 'statut'
+        'nom', 'email', 'mot_de_passe', 'role', 'initiales', 'statut','mdp_change' , 'chef_id'
     ];
 
     protected $hidden = ['mot_de_passe'];

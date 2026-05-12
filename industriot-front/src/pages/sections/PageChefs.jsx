@@ -131,10 +131,11 @@ export default function PageChefs() {
               <label style={S.label}>MACHINE</label>
               <select style={S.input} value={selectedMachine} onChange={e => setSelectedMachine(e.target.value)}>
                 <option value="">— Choisir une machine —</option>
-                {machines
-                  .filter(m => !selectedChef?.machines?.find(sm => sm?.id === m.id))
-                  .map(m => <option key={m.id} value={m.id}>{m.nom} — {m.localisation}</option>)
-                }
+              {
+                (selectedChef?.toutes_machines || machines)
+                .filter(m => !selectedChef?.machines?.find(sm => sm?.id === m.id))
+                .map(m => <option key={m.id} value={m.id}>{m.nom} — {m.localisation}</option>)
+              }
               </select>
             </div>
             <div style={S.modalFooter}>

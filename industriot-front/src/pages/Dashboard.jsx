@@ -13,6 +13,8 @@ import PageAlertes from './sections/PageAlertes';
 import PageCapteurs from './sections/PageCapteurs';
 import PageMesures from './sections/PageMesures';
 import { useMqtt } from '../hooks/useMqtt';
+import { useSessionTimeout } from '../hooks/useSessionTimeout';
+import SessionExpiredModal from '../components/SessionExpiredModal';
 
 
 // ── Icons SVG inline ──────────────────────────────────────────
@@ -23,6 +25,7 @@ const IconRelais  = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentCo
 const IconUsers   = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>;
 const IconHistory = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>;
 const IconLogout  = () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
+
 
 // ── Sidebar ───────────────────────────────────────────────────
 function Sidebar({ active, setActive, user, logout, alertCount }) {
@@ -171,11 +174,27 @@ mesures: 'Mesures temps réel',
 // ── Dashboard principal ───────────────────────────────────────
 export default function Dashboard() {
   const { user, logout } = useAuth();
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [sessionWarning, setSessionWarning] = useState(false);
+  const [secondsLeft, setSecondsLeft]       = useState(60);
+  const { resetTimer } = useSessionTimeout({
+  role:      user?.role,
+  onExpire:  () => {
+    console.log('🔴 onExpire appelé !');
+    setSessionWarning(false);
+    setSessionExpired(true);
+  },
+  onWarning: (secs) => {
+    console.log('🟡 onWarning appelé !', secs);
+    setSessionWarning(true);
+    setSecondsLeft(secs);
+  },
+}); 
   const { connected, mesures } = useMqtt();
   const [active, setActive]   = useState('dashboard');
   const [machines, setMachines] = useState([]);
   const [alertCount, setAlertCount] = useState(0);
-
+  const [selectedMachineId, setSelectedMachineId] = useState(null);
   useEffect(() => {
     api.get('/machines').then(r => setMachines(r.data));
     api.get('/alertes').then(r => {
@@ -184,24 +203,47 @@ export default function Dashboard() {
   }, []);
 
   const renderPage = () => {
-    switch(active) {
-      case 'dashboard':      return <PageDashboard mesures={mesures} />;
-      case 'machines': return <PageMachines mesures={mesures} />;
-      case 'alertes':        return <PageAlertes />;
-      case 'relais':         return <PageRelais />;
-      case 'historique':     return <PageHistorique />;
-      case 'utilisateurs':   return <PageUtilisateurs />;
-      case 'chefs':          return <PageChefs />;
-      case 'operateurs':     return <PageOperateurs />;
-      case 'mes-operateurs': return <PageMesOperateurs />;
-      case 'capteurs':       return <PageCapteurs />;
-      case 'mesures':        return <PageMesures mesures={mesures} />;
-      default:               return <PageDashboard mesures={mesures} />;
-    }
-  };
+  switch(active) {
+    case 'dashboard':      return <PageDashboard mqttMesures={mesures} setActive={setActive} setSelectedMachineId={setSelectedMachineId} />;
+    case 'machines':       return <PageMachines mesures={mesures} />;
+    case 'alertes':        return <PageAlertes />;
+    case 'relais':         return <PageRelais />;
+    case 'historique':     return <PageHistorique />;
+    case 'utilisateurs':   return <PageUtilisateurs />;
+    case 'chefs':          return <PageChefs />;
+    case 'operateurs':     return <PageOperateurs />;
+    case 'mes-operateurs': return <PageMesOperateurs />;
+    case 'capteurs':       return <PageCapteurs />;
+    case 'mesures':        return <PageMesures mesures={mesures} defaultMachineId={selectedMachineId} />;
+    default:               return <PageDashboard mqttMesures={mesures} setActive={setActive} setSelectedMachineId={setSelectedMachineId} />;
+  }
+};
+
 
   return (
     <div style={S.app}>
+      <SessionExpiredModal
+  expired={sessionExpired}
+  warning={sessionWarning}
+  secondsLeft={secondsLeft}
+  onExpire={() => {
+    setSessionWarning(false);
+    setSessionExpired(true);
+  }}
+  onContinue={() => {
+    setSessionWarning(false);
+    resetTimer();
+  }}
+  onLogout={() => {
+    setSessionExpired(false);
+    setSessionWarning(false);
+    localStorage.removeItem('lastActivity');
+    localStorage.removeItem('activePage');
+    logout();
+  }}
+  
+/>
+
       <Sidebar
         active={active}
         setActive={setActive}
@@ -223,7 +265,7 @@ export default function Dashboard() {
     </div>
   );
 }
-
+  
 // ── Styles ────────────────────────────────────────────────────
 const S = {
   app:          { display:'flex', height:'100vh', background:'#1c2129', fontFamily:"'IBM Plex Sans', sans-serif", color:'#e8eaf0', overflow:'hidden' },

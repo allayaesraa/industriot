@@ -9,6 +9,15 @@ use App\Http\Controllers\Api\ConnexionController;
 use App\Http\Controllers\Api\CapteurController;
 use App\Http\Controllers\Api\AffectationController;
 use App\Http\Controllers\Api\MesureController;
+use App\Http\Controllers\Api\ActionneurController;
+
+Route::get('/actionneurs',                          [ActionneurController::class, 'index']);
+Route::get('/actionneurs/par-operateur',            [ActionneurController::class, 'parOperateur']);
+Route::post('/actionneurs',                         [ActionneurController::class, 'store']);
+Route::delete('/actionneurs/{id}',                  [ActionneurController::class, 'destroy']);
+Route::post('/actionneurs/{id}/affecter',           [ActionneurController::class, 'affecter']);
+Route::post('/actionneurs/{id}/retirer-affectation',[ActionneurController::class, 'retirerAffectation']);
+Route::put('/actionneurs/{id}', [ActionneurController::class, 'update']);
 
 // Auth
 Route::post('/login',       [AuthController::class, 'login']);

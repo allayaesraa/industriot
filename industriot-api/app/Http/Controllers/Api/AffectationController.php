@@ -66,20 +66,26 @@ class AffectationController extends Controller
    public function mesOperateurs(Request $request)
 {
     $chefId = $request->query('chef_id');
+    if (!$chefId) return response()->json([]);
 
-    // Machines affectées au chef
-    $machineIds = Affectation::where('utilisateur_id', $chefId)
-                             ->pluck('machine_id');
+    // Méthode 1 : via chef_id direct dans utilisateurs
+    $operateurs = \App\Models\Utilisateur::where('chef_id', $chefId)
+                                         ->where('role', 'operateur')
+                                         ->where('statut', 'ACTIF')
+                                         ->get();
 
-    // Opérateurs affectés à ces machines
-    $operateurIds = Affectation::whereIn('machine_id', $machineIds)
-                               ->pluck('utilisateur_id')
-                               ->unique();
-
-    // Filtre uniquement les opérateurs
-    $operateurs = Utilisateur::whereIn('id', $operateurIds)
-                             ->where('role', 'operateur')
-                             ->get();
+    // Méthode 2 fallback : via affectations communes si chef_id vide
+    if ($operateurs->isEmpty()) {
+        $machineIds = \App\Models\Affectation::where('utilisateur_id', $chefId)
+                                             ->pluck('machine_id');
+        $operateurIds = \App\Models\Affectation::whereIn('machine_id', $machineIds)
+                                               ->pluck('utilisateur_id')
+                                               ->unique();
+        $operateurs = \App\Models\Utilisateur::whereIn('id', $operateurIds)
+                                             ->where('role', 'operateur')
+                                             ->where('statut', 'ACTIF')
+                                             ->get();
+    }
 
     return response()->json($operateurs);
 }

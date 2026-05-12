@@ -65,15 +65,15 @@ class AuthController extends Controller
     public function changerMdp(Request $request)
 {
     $request->validate([
-        'user_id'      => 'required|integer',
-        'nouveau_mdp'  => 'required|string|min:6',
+        'utilisateur_id' => 'required|integer',
+        'nouveau_mdp'    => 'required|string|min:6',
     ]);
 
-    $user = Utilisateur::findOrFail($request->user_id);
-    $user->mot_de_passe = Hash::make($request->nouveau_mdp);
+    $user = \App\Models\Utilisateur::findOrFail($request->utilisateur_id);
+    $user->mot_de_passe = \Hash::make($request->nouveau_mdp);
     $user->mdp_change   = 1;
     $user->save();
 
-    return response()->json(['message' => 'Mot de passe modifié avec succès']);
+    return response()->json(['message' => 'Mot de passe changé avec succès']);
 }
 }

@@ -4,121 +4,142 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Mesure;
 use App\Models\Capteur;
+use App\Models\Actionneur;
+use App\Models\Affectation;
 use Illuminate\Http\Request;
-use App\Services\AlertService;
-
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\DB;
+use App\Mail\AlerteMail;
 
 class MesureController extends Controller
 {
-    // Dernières mesures par capteur
     public function index(Request $request)
-{
-    $machineId = $request->query('machine_id');
-    $userId    = $request->query('user_id');
-    $user      = $userId ? \App\Models\Utilisateur::find($userId) : null;
+    {
+        $machineId = $request->query('machine_id');
+        $userId    = $request->query('user_id');
+        $user      = $userId ? \App\Models\Utilisateur::find($userId) : null;
 
-    // Vérification accès pour chef/opérateur
-    if ($user && $user->role !== 'admin' && $machineId) {
-        $aAcces = \App\Models\Affectation::where('utilisateur_id', $user->id)
-                                         ->where('machine_id', $machineId)
-                                         ->exists();
-        if (!$aAcces) {
-            return response()->json(['message' => 'Accès refusé'], 403);
-        }
-    }
-    
-
-    $capteurs = \App\Models\Capteur::where('machine_id', $machineId)
-                                   ->where('actif', 1)
-                                   ->get();
-
-    $result = $capteurs->map(function($capteur) {
-        $mesures = \App\Models\Mesure::where('capteur_id', $capteur->id)
-                                     ->orderBy('horodatage', 'desc')
-                                     ->limit(30)
-                                     ->get()
-                                     ->reverse()
-                                     ->values();
-        return [
-            'capteur'  => $capteur,
-            'mesures'  => $mesures,
-            'derniere' => $mesures->last(),
-        ];
-    });
-
-    return response()->json($result);
-}
-
-    // Ajouter une mesure (simulateur)
-    public function store(Request $request)
-{
-    $request->validate([
-        'machine_id' => 'required|integer',
-        'capteur_id' => 'required|integer',
-        'valeur'     => 'required|numeric',
-    ]);
-
-    $capteur    = \App\Models\Capteur::with('machine')->findOrFail($request->capteur_id);
-    $horseSeuil = false;
-    $seuilDepasse = null;
-
-    if ($capteur->seuil_min !== null && $request->valeur < $capteur->seuil_min) {
-        $horseSeuil   = true;
-        $seuilDepasse = $capteur->seuil_min;
-    }
-    if ($capteur->seuil_max !== null && $request->valeur > $capteur->seuil_max) {
-        $horseSeuil   = true;
-        $seuilDepasse = $capteur->seuil_max;
-    }
-
-    $mesure = \App\Models\Mesure::create([
-        'machine_id' => $request->machine_id,
-        'capteur_id' => $request->capteur_id,
-        'valeur'     => $request->valeur,
-        'hors_seuil' => $horseSeuil ? 1 : 0,
-    ]);
-
-    if ($horseSeuil) {
-        // Déterminer le niveau
-        $niveau = 'WARNING';
-        if ($capteur->seuil_max !== null && $request->valeur > $capteur->seuil_max) {
-            $depassement = ($request->valeur - $capteur->seuil_max) / $capteur->seuil_max * 100;
-            $niveau = $depassement > 15 ? 'CRITIQUE' : 'WARNING';
-        }
-
-        $machineName = $capteur->machine->nom ?? 'Machine inconnue';
-        $typeLabel   = ucfirst($capteur->type);
-
-        // Créer une nouvelle alerte à chaque dépassement
-        // (limite : max 1 alerte non acquittée par capteur)
-        $alerteExistante = \App\Models\Alerte::where('capteur_id', $request->capteur_id)
-                                             ->where('acquittee', 0)
-                                             ->where('niveau', $niveau)
-                                             ->exists();
-
-        if (!$alerteExistante) {
-            \App\Models\Alerte::create([
-                'machine_id' => $request->machine_id,
-                'capteur_id' => $request->capteur_id,
-                'niveau'     => $niveau,
-                'message'    => "{$typeLabel} hors seuil — {$machineName}",
-                'valeur'     => $request->valeur,
-                'seuil'      => $seuilDepasse,
-                'acquittee'  => 0,
-            ]);
+        if (!$user || $user->role === 'admin' || $user->role === 'chef') {
+            $actionneurs = Actionneur::with(['capteurs'])
+                                     ->where('machine_id', $machineId)
+                                     ->where('actif', 1)
+                                     ->get();
         } else {
-            // Mettre à jour la valeur de l'alerte existante
-            \App\Models\Alerte::where('capteur_id', $request->capteur_id)
-                              ->where('acquittee', 0)
-                              ->where('niveau', $niveau)
-                              ->update([
-                                  'valeur' => $request->valeur,
-                                  'seuil'  => $seuilDepasse,
-                              ]);
+            $actionneurIds = DB::table('actionneur_operateur')
+                               ->where('operateur_id', $user->id)
+                               ->pluck('actionneur_id');
+            $actionneurs = Actionneur::with(['capteurs'])
+                                     ->whereIn('id', $actionneurIds)
+                                     ->where('machine_id', $machineId)
+                                     ->where('actif', 1)
+                                     ->get();
         }
+
+        $grouped = [];
+
+        foreach ($actionneurs as $actionneur) {
+            foreach ($actionneur->capteurs as $capteur) {
+                $type = $capteur->type;
+
+                $mesures = Mesure::where('capteur_id', $capteur->id)
+                                 ->where('machine_id', $machineId)
+                                 ->orderBy('horodatage', 'desc')
+                                 ->limit(30)
+                                 ->get()
+                                 ->reverse()
+                                 ->values();
+
+                if (!isset($grouped[$type])) $grouped[$type] = [];
+
+                $grouped[$type][] = [
+                    'capteur'    => $capteur,
+                    'actionneur' => [
+                        'id'   => $actionneur->id,
+                        'nom'  => $actionneur->nom,
+                        'type' => $actionneur->type,
+                    ],
+                    'mesures'  => $mesures,
+                    'derniere' => $mesures->last(),
+                ];
+            }
+        }
+
+        return response()->json($grouped);
     }
 
-    return response()->json($mesure, 201);
-}
-    
+    public function store(Request $request)
+    {
+        $request->validate([
+            'machine_id' => 'required|integer',
+            'capteur_id' => 'required|integer',
+            'valeur'     => 'required|numeric',
+        ]);
+
+        $capteur      = Capteur::with('machine')->findOrFail($request->capteur_id);
+        $horseSeuil   = false;
+        $seuilDepasse = null;
+
+        if ($capteur->seuil_min !== null && $request->valeur < $capteur->seuil_min) {
+            $horseSeuil = true; $seuilDepasse = $capteur->seuil_min;
+        }
+        if ($capteur->seuil_max !== null && $request->valeur > $capteur->seuil_max) {
+            $horseSeuil = true; $seuilDepasse = $capteur->seuil_max;
+        }
+
+        $mesure = Mesure::create([
+            'machine_id' => $request->machine_id,
+            'capteur_id' => $request->capteur_id,
+            'valeur'     => $request->valeur,
+            'hors_seuil' => $horseSeuil ? 1 : 0,
+        ]);
+
+        if ($horseSeuil) {
+            $niveau = 'WARNING';
+            if ($capteur->seuil_max !== null && $request->valeur > $capteur->seuil_max) {
+                $depassement = ($request->valeur - $capteur->seuil_max) / max($capteur->seuil_max, 0.01) * 100;
+                $niveau      = $depassement > 15 ? 'CRITIQUE' : 'WARNING';
+            }
+
+            $machineName = $capteur->machine->nom ?? 'Machine';
+            $typeLabel   = ucfirst($capteur->type);
+
+            $actionneurNom = DB::table('actionneur_capteur')
+                ->join('actionneurs', 'actionneurs.id', '=', 'actionneur_capteur.actionneur_id')
+                ->where('actionneur_capteur.capteur_id', $request->capteur_id)
+                ->value('actionneurs.nom');
+
+            $messageAlerte = $actionneurNom
+                ? "{$typeLabel} hors seuil — {$actionneurNom} ({$machineName})"
+                : "{$typeLabel} hors seuil — {$machineName}";
+
+            $alerteExistante = \App\Models\Alerte::where('capteur_id', $request->capteur_id)
+                                                 ->where('acquittee', 0)
+                                                 ->where('niveau', $niveau)
+                                                 ->exists();
+            if (!$alerteExistante) {
+                $nouvelleAlerte = \App\Models\Alerte::create([
+                    'machine_id' => $request->machine_id,
+                    'capteur_id' => $request->capteur_id,
+                    'niveau'     => $niveau,
+                    'message'    => $messageAlerte,
+                    'valeur'     => $request->valeur,
+                    'seuil'      => $seuilDepasse,
+                    'acquittee'  => 0,
+                ]);
+                try {
+                    $destinataire = env('ALERT_EMAIL', 'admin@usine.local');
+                    Mail::to($destinataire)->send(new AlerteMail($nouvelleAlerte, $capteur->machine));
+                } catch (\Exception $e) {
+                    \Log::warning('Email alerte non envoyé : ' . $e->getMessage());
+                }
+            } else {
+                \App\Models\Alerte::where('capteur_id', $request->capteur_id)
+                                  ->where('acquittee', 0)
+                                  ->where('niveau', $niveau)
+                                  ->update(['valeur' => $request->valeur, 'seuil' => $seuilDepasse]);
+            }
+        }
+
+        return response()->json($mesure, 201);
+    }
 }

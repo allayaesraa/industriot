@@ -15,22 +15,34 @@ class MachineController extends Controller
         return Affectation::where('utilisateur_id', $user->id)->pluck('machine_id');
     }
 
-    public function index(Request $request)
-    {
-        $user = \App\Models\Utilisateur::find($request->query('user_id'));
-        if (!$user || $user->role === 'admin') {
-            return response()->json(Machine::all());
-        }
+   public function index(Request $request)
+{
+    $user = \App\Models\Utilisateur::find($request->query('user_id'));
+    
+    if (!$user || $user->role === 'admin') {
+        return response()->json(Machine::all());
+    }
+    
+    if ($user->role === 'chef') {
         $machineIds = Affectation::where('utilisateur_id', $user->id)->pluck('machine_id');
         return response()->json(Machine::whereIn('id', $machineIds)->get());
     }
-
+    
+    // Opérateur → seulement les machines de ses actionneurs affectés
+    $machineIds = \DB::table('actionneur_operateur')
+                     ->where('operateur_id', $user->id)
+                     ->join('actionneurs', 'actionneurs.id', '=', 'actionneur_operateur.actionneur_id')
+                     ->pluck('actionneurs.machine_id')
+                     ->unique();
+    
+    return response()->json(Machine::whereIn('id', $machineIds)->get());
+}
     public function show($id)
     {
         return response()->json(Machine::findOrFail($id));
     }
 
-    public function store(Request $request)
+   public function store(Request $request)
 {
     $request->validate([
         'nom'          => 'required|string|max:150',
@@ -46,30 +58,64 @@ class MachineController extends Controller
         'est_statique' => 0,
     ]);
 
-    // Créer les capteurs sélectionnés
-    if ($request->has('capteurs') && is_array($request->capteurs)) {
-        $unites = [
-            'temperature' => '°C',
-            'humidite'    => '%',
-            'courant'     => 'A',
-            'vibration'   => 'g',
-            'gaz'         => 'ppm',
-            'pression'    => 'bar',
-        ];
-        foreach ($request->capteurs as $cap) {
-            \App\Models\Capteur::create([
-                'machine_id' => $machine->id,
-                'type'       => $cap['type'],
-                'unite'      => $cap['unite'] ?? $unites[$cap['type']] ?? '',
-                'seuil_min'  => $cap['seuil_min'] ?? null,
-                'seuil_max'  => $cap['seuil_max'] ?? null,
-                'actif'      => 1,
+    if ($request->has('actionneurs') && is_array($request->actionneurs)) {
+        foreach ($request->actionneurs as $act) {
+
+            // 1. Créer l'actionneur
+            $actionneur = \App\Models\Actionneur::create([
+                'machine_id'  => $machine->id,
+                'nom'         => $act['nom'],
+                'type'        => $act['type'] ?? '',
+                'description' => $act['description'] ?? '',
+                'actif'       => 1,
             ]);
+
+            // 2. Créer le relais automatiquement
+            \App\Models\Relai::create([
+                'machine_id'    => $machine->id,
+                'actionneur_id' => $actionneur->id,
+                'nom'           => 'Relais — ' . $act['nom'],
+                'canal'         => 'Canal auto — ' . $actionneur->id,
+                'etat'          => 0,
+            ]);
+
+            // 3. Capteurs — réutiliser si déjà créé pour cette machine
+            if (!empty($act['capteurs']) && is_array($act['capteurs'])) {
+                foreach ($act['capteurs'] as $cap) {
+
+                    // ✅ Chercher si ce type de capteur existe déjà sur cette machine
+                    $capteur = \App\Models\Capteur::where('machine_id', $machine->id)
+                                                  ->where('type', $cap['type'])
+                                                  ->first();
+
+                    if ($capteur) {
+                        // ✅ Existe déjà → mettre à jour les seuils si fournis
+                        $capteur->update([
+                            'seuil_min' => $cap['seuil_min'] ?? $capteur->seuil_min,
+                            'seuil_max' => $cap['seuil_max'] ?? $capteur->seuil_max,
+                        ]);
+                    } else {
+                        // ✅ N'existe pas → créer
+                        $capteur = \App\Models\Capteur::create([
+                            'machine_id' => $machine->id,
+                            'type'       => $cap['type'],
+                            'unite'      => $cap['unite'] ?? '',
+                            'seuil_min'  => $cap['seuil_min'] ?? null,
+                            'seuil_max'  => $cap['seuil_max'] ?? null,
+                            'actif'      => 1,
+                        ]);
+                    }
+
+                    // ✅ Attacher le capteur à cet actionneur
+                    $actionneur->capteurs()->attach($capteur->id);
+                }
+            }
         }
     }
 
     return response()->json($machine, 201);
 }
+
 
     public function update(Request $request, $id)
     {

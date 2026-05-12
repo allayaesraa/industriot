@@ -1,4 +1,21 @@
+# Laravel
+industriot-api/vendor/
+industriot-api/.env
+industriot-api/node_modules/
+industriot-api/storage/logs/
+industriot-api/storage/framework/cache/
+industriot-api/storage/framework/sessions/
+industriot-api/storage/framework/views/
+industriot-api/bootstrap/cache/
+
+# React
 industriot-front/node_modules/
-node_modules/
-vendor/
-.env
+industriot-front/.env
+industriot-front/build/
+
+# Docker
+.docker/
+
+# OS
+.DS_Store
+Thumbs.db
